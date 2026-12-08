@@ -110,7 +110,7 @@ def load_ground_truth(gt_folder):
     gt_files = glob.glob(os.path.join(gt_folder, "*.txt"))
     
     for gt_file in gt_files:
-        basename = os.path.basename(gt_file).split(".")[0]
+        basename = os.path.splitext(os.path.basename(gt_file))[0]
         try:
             with open(gt_file, 'r', encoding='utf-8') as f:
                 gt_dict[basename] = f.read().strip()
@@ -259,7 +259,7 @@ def main():
     # Filter images with ground truth
     valid_images = []
     for img_path in image_files:
-        basename = os.path.basename(img_path).split(".")[0]
+        basename = os.path.splitext(os.path.basename(img_path))[0]
         if basename in gt_dict and gt_dict[basename]:
             valid_images.append((img_path, basename))
     
