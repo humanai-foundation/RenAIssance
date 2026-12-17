@@ -47,8 +47,7 @@ def split_and_save_image(image_path, output_folder, last_image_number):
     _, width, _ = img.shape
 
     # You can alter these, to get the optimum values for both
-width_for_dual_pages = 450
-
+    width_for_dual_pages = 450
     # Determine filename based on width and last image number
     if width <= width_for_dual_pages:
         filename = f"image_{last_image_number}.png"
