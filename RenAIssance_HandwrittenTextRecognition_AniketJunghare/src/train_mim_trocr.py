@@ -29,7 +29,7 @@ class MIMHead(nn.Module):
 
     def forward(self, encoder_outputs, mask_indices):
         """
-        encoder_outputs: tensor of shape [B, P, H]
+        encoder_outputs: patch-only tensor of shape [B, P, H], excluding CLS
         mask_indices: list of 1D LongTensors, one per batch item
         returns: list of reconstructed patches [M, patch_pixels] per item
         """
@@ -87,6 +87,7 @@ class HandwritingDataset(Dataset):
 class MIMDataset(HandwritingDataset):
     """
     Extends HandwritingDataset to output:
+      - pixel_values: image with selected patches masked
       - mask_indices: which patches are masked
       - patch_targets: ground-truth pixel values for masked patches
     """
@@ -108,6 +109,17 @@ class MIMDataset(HandwritingDataset):
         # 3. Extract ground-truth pixels for masked patches
         targets = patches[mask_idxs].reshape(num_mask, -1)  # [num_mask, ps*ps*3]
 
+        # 4. Mask selected patches while preserving original targets
+        masked_pixels = pixels.clone()
+        patches_per_row = W // ps
+
+        for patch_idx in mask_idxs.tolist():
+            row, col = divmod(patch_idx, patches_per_row)
+            masked_pixels[
+                :, row * ps:(row + 1) * ps, col * ps:(col + 1) * ps
+            ] = 0
+
+        item["pixel_values"] = masked_pixels
         item["mask_indices"]  = mask_idxs
         item["patch_targets"] = targets
         return item
@@ -147,12 +159,13 @@ def run_mim_pretraining(model, processor, image_dir, transcription_dir,
 
         for batch in tqdm(mim_loader, desc=f"Epoch {epoch}", leave=False):
             pixels    = batch["pixel_values"].to(device)             # [B,3,H,W]
-            mask_idxs = batch["mask_indices"]                        # list of tensors
+            mask_idxs = batch["mask_indices"].to(device)             # [B, M]
             targets   = [t.to(device).float() for t in batch["patch_targets"]]
 
             # 1) Encode masked images
             enc_out = model.encoder(pixel_values=pixels, return_dict=True)
-            hidden  = enc_out.last_hidden_state                     # [B, P, H]
+            # Exclude the ViT CLS token to align embeddings with patch indices.
+            hidden = enc_out.last_hidden_state[:, 1:, :]          # [B, P, H]
 
             # 2) Reconstruct masked patches
             recons = mim_head(hidden, mask_idxs)
