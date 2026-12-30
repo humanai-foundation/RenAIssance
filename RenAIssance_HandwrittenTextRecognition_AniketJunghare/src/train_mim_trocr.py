@@ -174,6 +174,62 @@ def run_mim_pretraining(model, processor, image_dir, transcription_dir,
 # ====================================================
 # 4. Supervised Fine-Tuning Function
 # ====================================================
+class OCRMetricAccumulator:
+    """Accumulate corpus-level CER and WER across validation batches."""
+
+    def __init__(self):
+        self.char_errors = 0
+        self.char_total = 0
+        self.word_errors = 0
+        self.word_total = 0
+        self.num_samples = 0
+
+    def update(self, truths, preds):
+        char_result = jiwer.process_characters(truths, preds)
+        word_result = jiwer.process_words(truths, preds)
+
+        self.char_errors += (
+            char_result.substitutions
+            + char_result.deletions
+            + char_result.insertions
+        )
+        self.char_total += (
+            char_result.hits
+            + char_result.substitutions
+            + char_result.deletions
+        )
+
+        self.word_errors += (
+            word_result.substitutions
+            + word_result.deletions
+            + word_result.insertions
+        )
+        self.word_total += (
+            word_result.hits
+            + word_result.substitutions
+            + word_result.deletions
+        )
+
+        self.num_samples += len(truths)
+
+    def compute(self):
+        if self.num_samples == 0:
+            raise ValueError("Cannot compute metrics on an empty validation dataset.")
+
+        cer = (
+            self.char_errors / self.char_total
+            if self.char_total
+            else self.char_errors
+        )
+        wer = (
+            self.word_errors / self.word_total
+            if self.word_total
+            else self.word_errors
+        )
+
+        return cer, wer
+
+
 def run_supervised_finetuning(model, processor, train_dir, train_txt_dir,
                               val_dir, val_txt_dir, device,
                               num_epochs=50, batch_size=16, lr=5e-5):
@@ -213,7 +269,7 @@ def run_supervised_finetuning(model, processor, train_dir, train_txt_dir,
 
         # Validation
         model.eval()
-        val_cer, val_wer = 0.0, 0.0
+        metrics = OCRMetricAccumulator()
         with torch.no_grad():
             for batch in tqdm(val_loader, desc=f"Epoch {epoch} [Val]", leave=False):
                 pv   = batch["pixel_values"].to(device)
@@ -226,11 +282,9 @@ def run_supervised_finetuning(model, processor, train_dir, train_txt_dir,
                 temp[temp == -100] = processor.tokenizer.pad_token_id
                 truths = processor.batch_decode(temp, skip_special_tokens=True)
 
-                val_cer += jiwer.cer(truths, preds)
-                val_wer += jiwer.wer(truths, preds)
+                metrics.update(truths, preds)
 
-        avg_cer = val_cer / len(val_loader)
-        avg_wer = val_wer / len(val_loader)
+        avg_cer, avg_wer = metrics.compute()
         print(f"Epoch {epoch}/{num_epochs} — Train Loss: {avg_train:.4f}"
               f" | Val CER: {avg_cer:.4f} | Val WER: {avg_wer:.4f}")
 
